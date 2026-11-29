@@ -90,6 +90,14 @@ Suggested crontab on the host:
 
 Set `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` in `.env` to receive alerts.
 
+For production monitoring, use the companion project
+[**odoo-sentinel**](https://github.com/Vini-cio/odoo-sentinel) instead of
+`monitor.sh`: recovery messages, reminders instead of repeated alerts,
+per-tenant backup freshness, PostgreSQL long queries and lock waits, and a
+`/status` command in Telegram. Its `[checks.tenants]` and
+`[[checks.backup]]` sections are made for this stack's subdomains and
+`backups/<tenant>/` layout.
+
 ## Going to production
 
 - Point a wildcard DNS record `*.example.com` to the server and set `BASE_DOMAIN=example.com`.
