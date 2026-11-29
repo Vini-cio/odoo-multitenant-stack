@@ -1,0 +1,71 @@
+---
+name: CI
+
+"on":
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: shellcheck
+        run: shellcheck -x scripts/*.sh
+      - name: yamllint
+        run: pip install --quiet yamllint && yamllint .
+      - name: compose file is valid
+        run: |
+          ./scripts/init.sh
+          docker compose config --quiet
+
+  smoke-test:
+    # Spins up the whole stack and exercises the full tenant lifecycle:
+    # create -> serve through nginx -> backup -> restore under a new name.
+    needs: lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Init and start
+        run: |
+          ./scripts/init.sh
+          sed -i 's/^HTTP_PORT=.*/HTTP_PORT=8080/' .env
+          docker compose up -d --wait --wait-timeout 300
+
+      - name: nginx config is valid
+        run: docker compose exec -T nginx nginx -t
+
+      - name: Create tenant
+        run: ./scripts/tenant.sh create demo base en_US
+
+      - name: Tenant is served on its subdomain
+        run: |
+          curl -fsS -o /dev/null -H 'Host: demo.localhost' http://127.0.0.1:8080/web/health
+          curl -fsS -H 'Host: demo.localhost' -o login.html http://127.0.0.1:8080/web/login
+          grep -q 'name="login"' login.html
+
+      - name: Unknown hosts are rejected
+        run: |
+          code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/ || true)
+          test "$code" = "000"   # nginx 444 closes the connection
+
+      - name: Backup and restore as a new tenant
+        run: |
+          ./scripts/backup.sh demo
+          dump=$(ls backups/demo/*.dump | head -1)
+          fs=$(ls backups/demo/*.filestore.tar.gz | head -1)
+          ./scripts/restore.sh demo-copy "$dump" "$fs"
+          tenants=$(./scripts/tenant.sh list)
+          grep -qx demo-copy <<< "$tenants"
+          curl -fsS -H 'Host: demo-copy.localhost' -o login.html http://127.0.0.1:8080/web/login
+          grep -q 'name="login"' login.html
+
+      - name: Monitor reports healthy
+        run: ./scripts/monitor.sh
+
+      - name: Logs on failure
+        if: failure()
+        run: docker compose logs --tail 200
