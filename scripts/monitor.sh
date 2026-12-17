@@ -21,7 +21,7 @@ problems=()
 check_containers() {
     local svc state
     for svc in db odoo nginx; do
-        state="$(dc ps --format '{{.State}}' "$svc" 2>/dev/null || true)"
+        state="$(dc ps -a --format '{{.State}}' "$svc" 2>/dev/null || true)"
         [[ "$state" == "running" ]] || problems+=("container $svc is ${state:-missing}")
     done
 }
@@ -47,6 +47,8 @@ check_disk() {
 
 check_memory() {
     local pct
+    # Linux only (the production host); skipped when trying the stack on macOS.
+    [[ -r /proc/meminfo ]] || return 0
     pct="$(awk '/MemTotal/ {t=$2} /MemAvailable/ {a=$2} END {printf "%d", (t-a)*100/t}' /proc/meminfo)"
     (( pct < MEM_MAX_PCT )) || problems+=("memory at ${pct}%")
 }

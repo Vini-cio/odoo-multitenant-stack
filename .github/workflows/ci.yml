@@ -10,7 +10,7 @@ jobs:
   lint:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - name: shellcheck
         run: shellcheck -x scripts/*.sh
       - name: yamllint
@@ -27,7 +27,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
       - name: Init and start
         run: |
@@ -39,7 +39,16 @@ jobs:
         run: docker compose exec -T nginx nginx -t
 
       - name: Create tenant
-        run: ./scripts/tenant.sh create demo base en_US
+        # LANG is exported by the runner's shell (C.UTF-8): make must not use it.
+        run: |
+          make tenant NAME=demo
+          docker compose exec -T db psql -U odoo -d demo -tAc \
+            "SELECT code FROM res_lang WHERE active" | grep -qx en_US
+
+      - name: An invalid language code is rejected
+        run: |
+          if ./scripts/tenant.sh create badlang base C.UTF-8; then exit 1; fi
+          if ./scripts/tenant.sh list | grep -qx badlang; then exit 1; fi
 
       - name: Tenant is served on its subdomain
         run: |
@@ -62,6 +71,45 @@ jobs:
           grep -qx demo-copy <<< "$tenants"
           curl -fsS -H 'Host: demo-copy.localhost' -o login.html http://127.0.0.1:8080/web/login
           grep -q 'name="login"' login.html
+
+      - name: A truncated dump is rejected before touching anything
+        run: |
+          dump=$(ls backups/demo/*.dump | head -1)
+          head -c 4096 "$dump" > truncated.dump
+          # (no `! cmd`: bash's errexit ignores negated commands)
+          if ./scripts/restore.sh broken truncated.dump; then exit 1; fi
+          if ./scripts/tenant.sh list | grep -qx broken; then exit 1; fi
+
+      - name: A restore failing half-way leaves no tenant behind
+        run: |
+          dump=$(ls backups/demo/*.dump | head -1)
+          fs=$(ls backups/demo/*.filestore.tar.gz | head -1)
+          docker compose stop odoo          # filestore extraction will fail
+          if ./scripts/restore.sh half "$dump" "$fs"; then exit 1; fi
+          docker compose up -d --wait --wait-timeout 300
+          if ./scripts/tenant.sh list | grep -qx half; then exit 1; fi
+
+      - name: A backup that cannot complete fails loudly and leaves no partial files
+        run: |
+          docker compose stop odoo
+          if ./scripts/backup.sh demo; then exit 1; fi
+          docker compose up -d --wait --wait-timeout 300
+          test -z "$(find backups -name '*.partial')"
+
+      - name: Login brute force is throttled
+        run: |
+          codes=$(for i in $(seq 10); do
+            curl -s -o /dev/null -w '%{http_code} ' -X POST -H 'Host: demo.localhost' \
+              -d 'login=admin&password=wrong' http://127.0.0.1:8080/web/login
+          done)
+          echo "$codes"
+          grep -q 429 <<< "$codes"
+          # opening the login page is never throttled
+          curl -fsS -o /dev/null -H 'Host: demo.localhost' http://127.0.0.1:8080/web/login
+
+      - name: Container logs are rotated
+        run: |
+          docker inspect odoo-mt-odoo-1 --format '{{json .HostConfig.LogConfig.Config}}' | grep -q max-size
 
       - name: Monitor reports healthy
         run: ./scripts/monitor.sh

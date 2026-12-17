@@ -67,6 +67,16 @@ possible) and a tarball of the tenant's filestore.
 runs `odoo neutralize` by default so a copy never sends emails or executes
 scheduled actions against real customers.
 
+A backup is only useful if it restores, so both scripts distrust their input:
+
+- `backup.sh` writes `*.partial` files, checks they are non-empty and readable
+  (`pg_restore --list`, `tar -tzf`) and renames them only then. Any failing
+  step makes the whole tenant fail and the script exit non-zero, so cron (or
+  odoo-sentinel's backup freshness check) notices.
+- `restore.sh` validates the archives before creating the database, and drops
+  the database and filestore it created if a later step fails. A half-restored
+  tenant would otherwise be served by `dbfilter` as if it were fine.
+
 ## 6. Edge hardening
 
 - `default_server` returns 444 (close connection) for any host that is not a
@@ -75,3 +85,6 @@ scheduled actions against real customers.
   These come from WebDAV scanners and, when they reach Odoo, create anonymous
   website traffic for nothing.
 - Odoo and PostgreSQL ports are not published to the host.
+- `POST /web/login` and `/web/session/authenticate` are limited to 10 requests
+  per minute per IP (burst 5). Only `POST` is counted, so opening the login page
+  or reloading it is never throttled.

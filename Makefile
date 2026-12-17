@@ -22,8 +22,12 @@ logs: ## Follow Odoo logs
 ps: ## Show container status
 	docker compose ps
 
+# LANG is read only from the command line: every shell exports its own LANG
+# (C.UTF-8, en_US.UTF-8...), which is not an Odoo language code.
+TENANT_LANG = $(if $(filter command line,$(origin LANG)),$(LANG),en_US)
+
 tenant: ## Create a tenant: make tenant NAME=acme [MODULES=sale,account] [LANG=es_ES]
-	@./scripts/tenant.sh create "$(NAME)" "$(or $(MODULES),base)" "$(or $(LANG),en_US)"
+	@./scripts/tenant.sh create "$(NAME)" "$(or $(MODULES),base)" "$(TENANT_LANG)"
 
 tenants: ## List tenants
 	@./scripts/tenant.sh list

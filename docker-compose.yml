@@ -1,10 +1,36 @@
 ---
 name: odoo-mt
 
+# Docker keeps container logs forever by default. On a small VPS an Odoo
+# log in debug mode or a bot storm fills the disk in days: rotate them.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "5"
+
 services:
   db:
     image: postgres:16-alpine
     restart: unless-stopped
+    logging: *logging
+    # Defaults are sized for a tiny machine (shared_buffers = 128 MB).
+    # These suit a 4 GB VPS shared with Odoo; override them in .env.
+    # max_connections must exceed (workers + 2) * db_maxconn from
+    # odoo.conf: (2 + 2) * 32 = 128 with the shipped config. PostgreSQL's
+    # default of 100 ends in "too many clients" under load.
+    command:
+      - postgres
+      - -c
+      - shared_buffers=${PG_SHARED_BUFFERS:-512MB}
+      - -c
+      - effective_cache_size=${PG_EFFECTIVE_CACHE_SIZE:-1536MB}
+      - -c
+      - work_mem=${PG_WORK_MEM:-16MB}
+      - -c
+      - maintenance_work_mem=${PG_MAINTENANCE_WORK_MEM:-128MB}
+      - -c
+      - max_connections=${PG_MAX_CONNECTIONS:-150}
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-odoo}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run "make init" first}
@@ -21,6 +47,7 @@ services:
   odoo:
     image: ${ODOO_IMAGE:-odoo:18.0}
     restart: unless-stopped
+    logging: *logging
     depends_on:
       db:
         condition: service_healthy
@@ -47,6 +74,7 @@ services:
   nginx:
     image: nginx:1.27-alpine
     restart: unless-stopped
+    logging: *logging
     depends_on:
       - odoo
     environment:

@@ -14,6 +14,10 @@ cmd_create() {
     local name="${1:-}" modules="${2:-base}" lang="${3:-en_US}"
     [[ -n "$name" ]] || usage
     validate_tenant "$name"
+    # Odoo codes look like en_US, es_419, sr@latin. A locale such as C.UTF-8
+    # would be installed as a broken, active language.
+    [[ "$lang" =~ ^[a-z]{2,3}(_[A-Z0-9]{2,3})?(@[a-z]+)?$ ]] \
+        || die "invalid language code '$lang' (expected something like en_US or es_ES)"
     tenant_exists "$name" && die "tenant '$name' already exists"
 
     log "creating tenant '$name' (modules: $modules, lang: $lang)"

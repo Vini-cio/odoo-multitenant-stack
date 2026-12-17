@@ -36,5 +36,9 @@ limit_time_cpu = 120
 limit_time_real = 240
 limit_request = 8192
 
+; Connections per Odoo process. Every worker, the cron thread and the
+; gevent process each open their own pool: keep PostgreSQL's
+; max_connections (PG_MAX_CONNECTIONS in .env) above
+; (workers + 2) * db_maxconn.
 db_maxconn = 32
 log_level = info
