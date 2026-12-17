@@ -12,6 +12,11 @@ acme.example.com     ->  database "acme"
 bakery.example.com   ->  database "bakery"
 ```
 
+![Two tenants served by the same Odoo: acme with CRM in English, bakery with Point of Sale in Spanish](docs/tenants.png)
+
+<sub>Same container, same `odoo.conf`: each subdomain gets its own database,
+language, modules and data. Captured from this stack running locally.</sub>
+
 It packages the setup I have been running in production for several small
 businesses (POS, restaurants, accounting) on a single 4 GB VPS, including the
 things that only show up after go-live: websockets for realtime POS screens,
@@ -23,13 +28,19 @@ memory limits, backups that actually restore, and alerting.
 - **Workers + gevent in one process tree**: HTTP on 8069, websocket/bus on 8072,
   with the nginx headers realtime features need (POS, kitchen displays, live chat)
 - **Tenant lifecycle scripts**: create, list, drop (with confirmation)
-- **Complete backups**: `pg_dump` **and** filestore, per tenant, with retention
+- **Complete, verified backups**: `pg_dump` **and** filestore, per tenant, with
+  retention. Each file is written as `.partial`, checked (`pg_restore --list`,
+  `tar -tzf`) and only then renamed, so a backup that says "ok" can be restored
 - **Restore under any name**, neutralized by default (no emails or crons leaking
-  from a staging copy to real customers)
+  from a staging copy to real customers). Archives are validated before anything
+  is created, and a restore that fails half-way drops what it created
 - **Health monitor** for cron: containers, `/web/health`, gevent port, disk,
   memory; Telegram alerts with de-duplication
 - **Hardening defaults**: database manager hidden, unknown hosts dropped,
-  WebDAV scanners (`PROPFIND`…) rejected at nginx
+  WebDAV scanners (`PROPFIND`…) rejected at nginx, login attempts rate-limited
+  per IP (`429` after a burst)
+- **Sized for a small VPS**: PostgreSQL memory settings and container log
+  rotation configured in `docker-compose.yml`, tunable from `.env`
 - **CI** that boots the whole stack and runs the full lifecycle on every push
 
 ## Architecture
@@ -81,6 +92,14 @@ make tenant NAME=bakery MODULES=point_of_sale,account LANG=es_ES
 | Health check | `make monitor` |
 | Follow logs | `make logs` |
 
+![make tenants, backup, restore as a staging copy and monitor, real output](docs/operations.png)
+
+The failure paths are covered too, because that is where backups usually lie:
+
+![A truncated dump is rejected, a backup with Odoo down fails with exit code 1 and leaves nothing behind, login brute force gets 429](docs/failure-handling.png)
+
+All of it runs in CI on every push.
+
 Suggested crontab on the host:
 
 ```cron
@@ -108,6 +127,10 @@ per-tenant backup freshness, PostgreSQL long queries and lock waits, and a
   is not a backup.
 - Tune `workers` and `limit_memory_*` in `config/odoo.conf` to your RAM.
   Rule of thumb: `workers = CPU * 2 + 1`, capped by RAM / `limit_memory_soft`.
+- Tune PostgreSQL with the `PG_*` variables in `.env` (defaults fit a 4 GB
+  server). Keep `PG_MAX_CONNECTIONS` above `(workers + 2) * db_maxconn`.
+- Container logs rotate at 20 MB × 5 files per service, so a chatty Odoo
+  cannot fill the disk.
 
 ## Project layout
 

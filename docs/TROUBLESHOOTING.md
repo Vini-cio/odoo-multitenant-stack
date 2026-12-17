@@ -54,6 +54,19 @@ with `PROPFIND`). Each anonymous hit creates or updates a visitor record.
 **Fix:** always back up both (`backup.sh` does), and test a restore regularly.
 The CI pipeline of this repo restores a backup on every push for that reason.
 
+## Backups said "ok" but the filestore archive was empty
+
+**Symptom:** the nightly log shows every tenant as `ok`, but restoring one
+gives broken images and the `.filestore.tar.gz` is a few bytes.
+
+**Cause:** the Odoo container was down while the backup ran. In bash,
+`set -e` is silently ignored inside a function called from `cmd || ...`, so
+the failed `docker compose exec` did not stop the tenant's backup.
+
+**Fix:** `backup.sh` runs each tenant in a subshell outside any condition,
+writes `.partial` files and verifies them before renaming. The CI pipeline
+stops Odoo and checks that the backup now fails with exit code 1.
+
 ## Suspicious cron jobs in the `postgres` user
 
 **Symptom:** `crontab -l -u postgres` shows something like
