@@ -17,8 +17,29 @@ validate_tenant "$name"
 [[ -z "$filestore" || -f "$filestore" ]] || die "filestore archive not found: $filestore"
 tenant_exists "$name" && die "tenant '$name' already exists; drop it first (scripts/tenant.sh drop $name)"
 
+log "[$name] checking dump"
+dc exec -T db pg_restore --list < "$dump" > /dev/null || die "dump is not a readable pg_dump archive: $dump"
+if [[ -n "$filestore" ]]; then
+    tar -tzf "$filestore" > /dev/null || die "filestore archive is not readable: $filestore"
+fi
+
+# A restore that fails half-way must not leave a half-restored tenant
+# behind (it would be served on its subdomain and block the next attempt).
+created=0
+cleanup() {
+    local code=$?
+    if [[ $code -ne 0 && $created -eq 1 ]]; then
+        log "[$name] restore failed, removing the partial tenant"
+        psql_db "DROP DATABASE IF EXISTS \"$name\" WITH (FORCE)" >/dev/null || true
+        dc exec -T odoo rm -rf "/var/lib/odoo/filestore/$name" || true
+    fi
+    exit $code
+}
+trap cleanup EXIT
+
 log "[$name] creating database"
 psql_db "CREATE DATABASE \"$name\" OWNER \"$POSTGRES_USER\" ENCODING 'UTF8' TEMPLATE template0"
+created=1
 
 log "[$name] restoring dump"
 dc exec -T db pg_restore -U "$POSTGRES_USER" -d "$name" --no-owner --role="$POSTGRES_USER" < "$dump"
